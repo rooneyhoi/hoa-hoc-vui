@@ -378,3 +378,43 @@ body {
   font: 700 1rem var(--font);
   cursor: pointer;
 }
+
+/* ---- controls and trash ---- */
+.controls { position: absolute; top: 10px; left: 10px; display: flex; gap: 8px; }
+
+.ctl-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 600 0.95rem var(--font);
+  cursor: pointer;
+}
+
+.ctl-btn:disabled { opacity: 0.45; cursor: default; }
+.ctl-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.trash {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  border: 2px dashed var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+
+.trash.active { border-color: #b91c1c; background: #fee2e2; color: #7f1d1d; }
+.trash-icon { font-size: 1.6rem; line-height: 1; }
+.trash-label { font-size: 0.7rem; }
+.atom.dragging { cursor: grabbing; }

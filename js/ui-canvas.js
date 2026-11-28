@@ -1,6 +1,7 @@
-/* Chemie Funny: SVG canvas (atoms, bonds, drag, inspector, counter, formula bar).
- * Chemistry rules live in logic.js; this file only draws and translates gestures into
- * logic.js calls. Pointer Events are used so mouse and touch share one code path.
+/* Chemie Funny: SVG canvas (atoms, bonds, drag, inspector, counter, formula bar, undo, trash).
+ * Chemistry rules live in logic.js and layout physics in physics.js; this file only draws and
+ * translates gestures into calls to them. Pointer Events are used so mouse and touch share one
+ * code path.
  */
 (function (root) {
   'use strict';
@@ -8,13 +9,20 @@
   var L = root.CFLogic;
   var D = root.CFData;
   var I = root.CFI18n;
+  var P = root.CFPhysics;
   var NS = 'http://www.w3.org/2000/svg';
 
   var ATOM_R = 26;        // atom radius in px (diameter 52 >= 44 px touch target)
   var REST = 100;         // rest length between bonded atom centers; SPEC says ~90, a little more
                           // keeps the order badge clear of the hand nubs
   var SNAP = 24;          // snap radius, measured edge to edge (SPEC FR-B2)
+  // Non-bonded atoms are kept at least this far apart. It must stay well below the snap distance
+  // (2 * ATOM_R + SNAP = 76): if the repulsion were larger, a dragged atom would push its target
+  // away before it could ever snap.
+  var MIN_DISTANCE = 2 * ATOM_R + 6;
   var TAP_SLOP = 5;       // px of movement that still counts as a tap
+  var UNDO_MAX = 20;      // SPEC FR-B9
+  var FRAME_STEPS = 4;    // physics steps per animation frame
   var BOND_OFFSETS = { 1: [0], 2: [-4, 4], 3: [-7, 0, 7] };
 
   function svgEl(name, attrs, cls) {
@@ -31,16 +39,20 @@
     var handsEl = opts.handsCount;
     var formulaEl = opts.formula;
     var hintEl = opts.hint;
+    var undoBtn = opts.undoBtn;
+    var clearBtn = opts.clearBtn;
+    var trashEl = opts.trash;
     var onChange = opts.onChange || function () {};
 
     var state = L.createState();
+    var history = [];       // JSON snapshots, newest last (SPEC FR-B9: last 20 actions)
     var width = 600, height = 400;
     var atomEls = {};       // id -> <g>
     var bondEls = {};       // "a-b" -> { line, badge }
     var selectedId = null;
     var drag = null;
     var preview = null;     // { from, to } while a drag is near a legal partner
-    var busy = false;       // true during the short snap animation
+    var rafId = null;
     var reducedMotion = !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
     var bondLayer = svgEl('g', null, 'layer-bonds');
@@ -61,10 +73,14 @@
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     }
 
-    function groupIdsOf(id) {
-      var gs = L.groups(state);
-      for (var i = 0; i < gs.length; i++) if (gs[i].ids.indexOf(id) !== -1) return gs[i].ids;
-      return [id];
+    function clampX(x) { return Math.min(Math.max(x, ATOM_R), width - ATOM_R); }
+    function clampY(y) { return Math.min(Math.max(y, ATOM_R), height - ATOM_R); }
+
+    function overTrash(e) {
+      if (!trashEl) return false;
+      var r = trashEl.getBoundingClientRect();
+      var m = 10;   // forgiving margin for small fingers
+      return e.clientX >= r.left - m && e.clientX <= r.right + m && e.clientY >= r.top - m && e.clientY <= r.bottom + m;
     }
 
     function resize() {
@@ -73,15 +89,12 @@
       height = Math.max(200, Math.round(r.height));
       svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
       // After a resize or rotation keep every atom reachable.
-      state.atoms.forEach(function (a) {
-        a.x = Math.min(Math.max(a.x, ATOM_R), width - ATOM_R);
-        a.y = Math.min(Math.max(a.y, ATOM_R), height - ATOM_R);
-      });
+      state.atoms.forEach(function (a) { a.x = clampX(a.x); a.y = clampY(a.y); });
       render();
     }
 
     function findFreeSpot() {
-      var cx = width / 2, cy = height / 2, minD = 2 * ATOM_R + 20;
+      var cx = width / 2, cy = height / 2, minD = MIN_DISTANCE + 10;
       for (var ring = 0; ring < 14; ring++) {
         var rad = ring * 80;
         var n = ring === 0 ? 1 : ring * 6;
@@ -98,7 +111,12 @@
       return { x: cx, y: cy };
     }
 
-    // ---- mutations (every change ends in commit) ----------------------------
+    // ---- history and mutations ----------------------------------------------
+
+    function remember(snapshot) {
+      history.push(snapshot || JSON.stringify(state));
+      if (history.length > UNDO_MAX) history.shift();
+    }
 
     function commit() {
       render();
@@ -106,11 +124,11 @@
     }
 
     function addAtomAt(symbol, x, y) {
-      var px = Math.min(Math.max(x, ATOM_R), width - ATOM_R);
-      var py = Math.min(Math.max(y, ATOM_R), height - ATOM_R);
-      var id = L.addAtom(state, symbol, px, py);
+      remember();
+      var id = L.addAtom(state, symbol, clampX(x), clampY(y));
       selectedId = null;
       commit();
+      kick();     // a new atom may overlap a neighbour
       return id;
     }
 
@@ -120,9 +138,63 @@
     }
 
     function cycleBond(a, b) {
-      var next = L.nextBondOrder(state, a, b);
-      L.setBond(state, a, b, next);
+      remember();
+      L.setBond(state, a, b, L.nextBondOrder(state, a, b));
       commit();
+      kick();     // a removed bond lets atoms drift apart; a new order changes nothing geometric
+    }
+
+    function deleteAtom(id) {
+      remember();
+      L.removeAtom(state, id);
+      if (selectedId === id) selectedId = null;
+      commit();
+    }
+
+    function undo() {
+      if (!history.length) return;
+      state = JSON.parse(history.pop());
+      selectedId = null;
+      preview = null;
+      commit();
+    }
+
+    function clearAll() {
+      if (!state.atoms.length) return;
+      if (!root.confirm(I.t('controls.clearConfirm'))) return;
+      remember();
+      state.atoms = [];
+      state.bonds = [];
+      selectedId = null;
+      commit();
+    }
+
+    // ---- physics -------------------------------------------------------------
+
+    function physicsOpts() {
+      return {
+        rest: REST, minDistance: MIN_DISTANCE, width: width, height: height, radius: ATOM_R,
+        pinned: drag && drag.moved ? [drag.id] : []
+      };
+    }
+
+    // Reduced motion: no visible spring animation. Settle straight away instead.
+    function settleNow() {
+      P.relax(state.atoms, state.bonds, physicsOpts(), 200);
+      render();
+    }
+
+    function tick() {
+      rafId = null;
+      var moved = 0;
+      for (var i = 0; i < FRAME_STEPS; i++) moved = Math.max(moved, P.step(state.atoms, state.bonds, physicsOpts()));
+      render();
+      if (drag || moved > P.EPSILON) rafId = root.requestAnimationFrame(tick);
+    }
+
+    function kick() {
+      if (reducedMotion) { settleNow(); return; }
+      if (rafId === null) rafId = root.requestAnimationFrame(tick);
     }
 
     // ---- rendering ---------------------------------------------------------
@@ -157,7 +229,8 @@
         atomEls[atom.id] = g;
       }
       g.setAttribute('transform', 'translate(' + atom.x.toFixed(1) + ',' + atom.y.toFixed(1) + ')');
-      g.setAttribute('class', 'atom' + (selectedId === atom.id ? ' selected' : ''));
+      g.setAttribute('class', 'atom' + (selectedId === atom.id ? ' selected' : '') +
+        (drag && drag.moved && drag.id === atom.id ? ' dragging' : ''));
       g.setAttribute('aria-label', I.t('atom.aria', { sym: atom.symbol, free: L.freeHands(state, atom.id) }));
       var nubs = makeNubs(atom);
       var old = g.querySelector('.nubs');
@@ -228,11 +301,13 @@
       // Muted while any group is open, full strength once everything is closed.
       formulaEl.className = 'formula' + (gs.length === 0 || anyOpen ? ' muted' : '');
       hintEl.hidden = state.atoms.length > 0;
+      if (undoBtn) undoBtn.disabled = history.length === 0;
+      if (clearBtn) clearBtn.disabled = state.atoms.length === 0;
     }
 
     function renderInspector() {
       var atom = selectedId !== null ? atomById(selectedId) : null;
-      if (!atom || drag) { inspectorEl.hidden = true; return; }
+      if (!atom || (drag && drag.moved)) { inspectorEl.hidden = true; return; }
       var b = L.handsBreakdown(state, atom.id);
       var sum = b.orders.join(' + ');
       if (b.free > 0) sum = sum ? sum + ' + ?' : '?';
@@ -272,41 +347,8 @@
 
     // ---- pointer gestures --------------------------------------------------
 
-    function bestSnap(ids) {
-      var best = null;
-      ids.forEach(function (id) {
-        var other = L.snapCandidate(state, id, ATOM_R, SNAP, ids);
-        if (other === null) return;
-        var a = atomById(id), b = atomById(other);
-        var d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (!best || d < best.d) best = { from: id, to: other, d: d };
-      });
-      return best;
-    }
-
-    function animateTranslate(ids, dx, dy, done) {
-      if (reducedMotion || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) {
-        ids.forEach(function (id) { var a = atomById(id); a.x += dx; a.y += dy; });
-        done();
-        return;
-      }
-      var start = ids.map(function (id) { var a = atomById(id); return { id: id, x: a.x, y: a.y }; });
-      var t0 = null, DURATION = 140;
-      busy = true;
-      function frame(ts) {
-        if (t0 === null) t0 = ts;
-        var p = Math.min(1, (ts - t0) / DURATION);
-        var e = 1 - Math.pow(1 - p, 3);
-        start.forEach(function (s) { var a = atomById(s.id); if (a) { a.x = s.x + dx * e; a.y = s.y + dy * e; } });
-        render();
-        if (p < 1) root.requestAnimationFrame(frame);
-        else { busy = false; done(); }
-      }
-      root.requestAnimationFrame(frame);
-    }
-
     function onPointerDown(e) {
-      if (busy || e.button > 0) return;
+      if (e.button > 0) return;
       var atomNode = e.target.closest ? e.target.closest('[data-atom]') : null;
       if (!atomNode) {
         // Tap on empty canvas clears the selection.
@@ -315,10 +357,11 @@
       }
       var id = Number(atomNode.getAttribute('data-atom'));
       var p = pointFromEvent(e);
-      var ids = groupIdsOf(id);
-      var start = {};
-      ids.forEach(function (i) { var a = atomById(i); start[i] = { x: a.x, y: a.y }; });
-      drag = { id: id, ids: ids, start: start, px: p.x, py: p.y, moved: false, pointerId: e.pointerId };
+      var a = atomById(id);
+      drag = {
+        id: id, offX: a.x - p.x, offY: a.y - p.y, px: p.x, py: p.y,
+        moved: false, pointerId: e.pointerId, before: JSON.stringify(state)
+      };
       try { svg.setPointerCapture(e.pointerId); } catch (err) { /* not fatal */ }
       e.preventDefault();
     }
@@ -326,61 +369,62 @@
     function onPointerMove(e) {
       if (!drag || e.pointerId !== drag.pointerId) return;
       var p = pointFromEvent(e);
-      var dx = p.x - drag.px, dy = p.y - drag.py;
       if (!drag.moved) {
-        if (Math.hypot(dx, dy) < TAP_SLOP) return;
+        if (Math.hypot(p.x - drag.px, p.y - drag.py) < TAP_SLOP) return;
         drag.moved = true;
         selectedId = null;
       }
-      // Rigid group drag, clamped so every atom of the group stays on the canvas.
-      var minDx = -Infinity, maxDx = Infinity, minDy = -Infinity, maxDy = Infinity;
-      drag.ids.forEach(function (i) {
-        var s = drag.start[i];
-        minDx = Math.max(minDx, ATOM_R - s.x); maxDx = Math.min(maxDx, width - ATOM_R - s.x);
-        minDy = Math.max(minDy, ATOM_R - s.y); maxDy = Math.min(maxDy, height - ATOM_R - s.y);
-      });
-      if (minDx <= maxDx) dx = Math.min(Math.max(dx, minDx), maxDx);
-      if (minDy <= maxDy) dy = Math.min(Math.max(dy, minDy), maxDy);
-      drag.ids.forEach(function (i) {
-        var a = atomById(i);
-        a.x = drag.start[i].x + dx;
-        a.y = drag.start[i].y + dy;
-      });
-      preview = bestSnap(drag.ids);
-      render();
+      // Only the grabbed atom follows the pointer; bonded neighbours follow through the springs.
+      var a = atomById(drag.id);
+      a.x = clampX(p.x + drag.offX);
+      a.y = clampY(p.y + drag.offY);
+      var candidate = L.snapCandidate(state, drag.id, ATOM_R, SNAP);
+      preview = candidate === null ? null : { from: drag.id, to: candidate };
+      if (trashEl) trashEl.classList.toggle('active', overTrash(e));
+      if (reducedMotion) settleNow(); else { render(); kick(); }
     }
 
     function onPointerUp(e) {
       if (!drag || e.pointerId !== drag.pointerId) return;
       var d = drag;
-      drag = null;
       try { svg.releasePointerCapture(e.pointerId); } catch (err) { /* not fatal */ }
+      if (trashEl) trashEl.classList.remove('active');
 
       if (!d.moved) {
         // Tap: select (or deselect) the atom and show its hands accounting.
+        drag = null;
         selectedId = selectedId === d.id ? null : d.id;
         render();
         return;
       }
       var snap = preview;
       preview = null;
-      if (snap && L.setBond(state, snap.from, snap.to, 1)) {
-        // Settle the dragged group at the rest length from its new partner.
-        var a = atomById(snap.from), b = atomById(snap.to);
-        var dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-        var tx = b.x + ((a.x - b.x) / dist) * REST;
-        var ty = b.y + ((a.y - b.y) / dist) * REST;
-        animateTranslate(d.ids, tx - a.x, ty - a.y, commit);
-        render();
-      } else {
-        commit();
+      var deleted = e.type === 'pointerup' && overTrash(e);
+      drag = null;                       // unpin before the final settle
+      remember(d.before);                // the whole gesture is one undo step
+      if (deleted) {
+        L.removeAtom(state, d.id);
+      } else if (e.type === 'pointerup' && snap) {
+        L.setBond(state, snap.from, snap.to, 1);
       }
+      commit();
+      kick();                            // springs pull the new partner to the rest length
     }
 
     svg.addEventListener('pointerdown', onPointerDown);
     svg.addEventListener('pointermove', onPointerMove);
     svg.addEventListener('pointerup', onPointerUp);
     svg.addEventListener('pointercancel', onPointerUp);
+
+    if (undoBtn) undoBtn.addEventListener('click', undo);
+    if (clearBtn) clearBtn.addEventListener('click', clearAll);
+
+    root.document.addEventListener('keydown', function (e) {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId !== null && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        deleteAtom(selectedId);
+      }
+    });
 
     if (root.ResizeObserver) new root.ResizeObserver(resize).observe(stage);
     else root.addEventListener('resize', resize);
@@ -390,6 +434,8 @@
     return {
       addAtomAt: addAtomAt,
       addAtomFree: addAtomFree,
+      undo: undo,
+      clearAll: clearAll,
       getState: function () { return state; },
       render: render
     };

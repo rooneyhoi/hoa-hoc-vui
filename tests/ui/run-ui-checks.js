@@ -47,7 +47,7 @@ async function dragTo(page, from, to) {
   await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 6 });
   await page.mouse.move(to.x, to.y, { steps: 6 });
   await page.mouse.up();
-  await page.waitForTimeout(250); // let the snap animation finish
+  await page.waitForTimeout(700); // let the springs settle
 }
 
 const formulaText = (page) => page.$eval('#formula', (n) => n.textContent);
@@ -94,7 +94,7 @@ check('UT-2', 'add C, O, O, connect, double-bond both: formula bar shows CO₂',
   assert.deepEqual(page.problems, []);
 });
 
-check('UT-4', 'tap an atom: popover shows its hands accounting while hands are free', async (browser) => {
+check('UT-4a', 'tap an atom: popover shows its hands accounting while hands are free', async (browser) => {
   const page = await openPage(browser);
   for (const sym of ['C', 'O']) await page.click(`.shelf-atom[data-sym="${sym}"]`);
   let [a, b] = await atomCenters(page);
@@ -108,6 +108,152 @@ check('UT-4', 'tap an atom: popover shows its hands accounting while hands are f
   await page.click('.badge >> nth=0');
   await page.mouse.click(cNow.x, cNow.y);
   assert.equal(await page.$eval('#inspector', (n) => n.textContent), 'C has 4 hands: 2 + ? = 4 (2 free)');
+});
+
+// Helpers for building molecules through the UI (atoms get ids 1, 2, 3... in creation order).
+async function addAtoms(page, symbols) {
+  for (const sym of symbols) await page.click(`.shelf-atom[data-sym="${sym}"]`);
+}
+const atomById = async (page, id) => (await atomCenters(page)).find((a) => a.id === id);
+// Drag atom `id` to a point offset from the current position of atom `anchorId`.
+async function dragNear(page, id, anchorId, dx, dy) {
+  const a = await atomById(page, id), t = await atomById(page, anchorId);
+  await dragTo(page, a, { x: t.x + dx, y: t.y + dy });
+}
+const badgeText = (page, key) => page.$eval(`.badge[data-badge="${key}"] .badge-text`, (n) => n.textContent);
+const badgeCount = (page) => page.$$eval('.badge', (n) => n.length);
+
+check('UT-3', 'tap bond cycles 1-2-3-removed, skipping impossible orders (FR-B3)', async (browser) => {
+  const page = await openPage(browser);
+  await addAtoms(page, ['N', 'N']);
+  await dragNear(page, 2, 1, 70, 0);
+  assert.equal(await badgeText(page, '1-2'), '1');
+  await page.click('.badge[data-badge="1-2"]'); assert.equal(await badgeText(page, '1-2'), '2');
+  await page.click('.badge[data-badge="1-2"]'); assert.equal(await badgeText(page, '1-2'), '3');
+  assert.equal(await handsText(page), '0', 'N≡N: both atoms full');
+  await page.click('.badge[data-badge="1-2"]');
+  assert.equal(await badgeCount(page), 0, 'third tap removes the bond');
+  assert.equal(await handsText(page), '6');
+
+  // O-H: H has one hand, so 2 is impossible and the next step after 1 is "removed".
+  const page2 = await openPage(browser);
+  await addAtoms(page2, ['O', 'H']);
+  await dragNear(page2, 2, 1, 70, 0);
+  assert.equal(await badgeCount(page2), 1);
+  await page2.click('.badge >> nth=0');
+  assert.equal(await badgeCount(page2), 0, 'order 2 skipped');
+  assert.deepEqual(page.problems.concat(page2.problems), []);
+});
+
+check('UT-4', 'CaCO3 built through the UI (ring included): closed, formula CaCO3, C shows 2 + 1 + 1 = 4', async (browser) => {
+  const page = await openPage(browser, { viewport: { width: 1100, height: 800 } });
+  // Atoms are added one at a time, like a child would: auto-bond picks the nearest legal partner,
+  // so adding everything first would let a neighbour spawned nearby steal the bond.
+  const [C, O1, O2, O3, CA] = [1, 2, 3, 4, 5];              // ids follow creation order
+  await addAtoms(page, ['C', 'O']);
+  await dragNear(page, O1, C, 70, 0);
+  await page.click(`.badge[data-badge="${C}-${O1}"]`);      // C=O1
+  assert.equal(await badgeText(page, `${C}-${O1}`), '2');
+  await addAtoms(page, ['O']);
+  await dragNear(page, O2, C, -70, 0);
+  await addAtoms(page, ['O']);
+  await dragNear(page, O3, C, 0, 70);
+  assert.equal(await badgeCount(page), 3);
+  assert.equal(await handsText(page), '2', 'O2 and O3 have one free hand each');
+  await addAtoms(page, ['Ca']);
+  assert.equal(await handsText(page), '4');
+  await dragNear(page, CA, O2, -20, 70);                    // Ca-O2
+  assert.equal(await badgeCount(page), 4);
+  await dragNear(page, CA, O3, -70, 0);                     // Ca-O3 closes the ring
+  assert.equal(await badgeCount(page), 5, 'ring closed by dragging within the same molecule');
+  assert.equal(await handsText(page), '0');
+  assert.equal(await formulaText(page), 'CaCO₃');
+  assert.equal(await page.$eval('#formula', (n) => n.classList.contains('muted')), false);
+  const c = await atomById(page, C);
+  await page.mouse.click(c.x, c.y);
+  assert.equal(await page.$eval('#inspector', (n) => n.textContent), 'C has 4 hands: 2 + 1 + 1 = 4');
+  await shot(page, 'm3-caco3.png');
+  assert.deepEqual(page.problems, []);
+});
+
+check('FR-B9', 'undo (max 20 steps), clear all with confirm, trash, Delete key', async (browser) => {
+  const page = await openPage(browser, { viewport: { width: 1100, height: 800 } });
+  const undoDisabled = () => page.$eval('#undo-btn', (n) => n.disabled);
+  assert.equal(await undoDisabled(), true);
+
+  await addAtoms(page, ['C', 'O']);
+  await dragNear(page, 2, 1, 70, 0);
+  await page.click('.badge >> nth=0');
+  assert.equal(await badgeText(page, '1-2'), '2');
+  await page.click('#undo-btn');                      // undo the order change
+  assert.equal(await badgeText(page, '1-2'), '1');
+  await page.click('#undo-btn');                      // undo the drag (bond and position)
+  assert.equal(await badgeCount(page), 0);
+  await page.click('#undo-btn'); await page.click('#undo-btn');
+  assert.equal((await atomCenters(page)).length, 0);
+  assert.equal(await undoDisabled(), true);
+
+  // Only the last 20 actions can be undone: 22 adds -> 2 atoms remain.
+  for (let i = 0; i < 22; i++) await page.click('.shelf-atom[data-sym="H"]');
+  assert.equal((await atomCenters(page)).length, 22);
+  for (let i = 0; i < 25 && !(await undoDisabled()); i++) await page.click('#undo-btn');
+  assert.equal((await atomCenters(page)).length, 2);
+
+  // Clear all asks first; cancel keeps everything, accept clears and is undoable.
+  page.once('dialog', (d) => d.dismiss());
+  await page.click('#clear-btn');
+  assert.equal((await atomCenters(page)).length, 2);
+  page.once('dialog', (d) => d.accept());
+  await page.click('#clear-btn');
+  assert.equal((await atomCenters(page)).length, 0);
+  await page.click('#undo-btn');
+  assert.equal((await atomCenters(page)).length, 2);
+
+  // Trash: drag one atom onto it; the other stays.
+  const a = (await atomCenters(page))[0];
+  const trash = await page.$eval('#trash', (n) => { const r = n.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  await dragTo(page, a, trash);
+  assert.equal((await atomCenters(page)).length, 1);
+
+  // Delete key removes the selected atom; undo brings it back.
+  const rest = (await atomCenters(page))[0];
+  await page.mouse.click(rest.x, rest.y);
+  await page.keyboard.press('Delete');
+  assert.equal((await atomCenters(page)).length, 0);
+  await page.click('#undo-btn');
+  assert.equal((await atomCenters(page)).length, 1);
+  assert.deepEqual(page.problems, []);
+});
+
+check('FR-B9b', 'trash gives hands back to the partner of the deleted atom', async (browser) => {
+  const page = await openPage(browser, { viewport: { width: 1100, height: 800 } });
+  await addAtoms(page, ['H', 'O', 'H']);
+  await dragNear(page, 2, 1, 70, 0);
+  await dragNear(page, 3, 2, 70, 0);
+  assert.equal(await handsText(page), '0');
+  const h = await atomById(page, 3);
+  const trash = await page.$eval('#trash', (n) => { const r = n.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  await dragTo(page, h, trash);
+  assert.equal(await handsText(page), '1', 'O has one free hand again');
+  assert.equal(await formulaText(page), 'HO');
+});
+
+check('FR-B11', 'physics: dragging an atom takes its molecule along; layout settles at the rest length', async (browser) => {
+  const page = await openPage(browser, { viewport: { width: 1100, height: 800 } });
+  await addAtoms(page, ['H', 'O', 'H']);
+  await dragNear(page, 2, 1, 70, 0);
+  await dragNear(page, 3, 2, 70, 0);
+  const before = await atomCenters(page);
+  const o0 = before.find((a) => a.id === 2);
+  const h = before.find((a) => a.id === 1);
+  await dragTo(page, h, { x: h.x - 250, y: h.y - 150 });
+  const after = await atomCenters(page);
+  const o1 = after.find((a) => a.id === 2);
+  assert.ok(Math.hypot(o1.x - o0.x, o1.y - o0.y) > 120, 'the oxygen followed the dragged hydrogen');
+  const d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+  const [a1, a2, a3] = [1, 2, 3].map((id) => after.find((a) => a.id === id));
+  assert.ok(Math.abs(d(a1, a2) - 100) < 3 && Math.abs(d(a2, a3) - 100) < 3, 'bonds settled at the rest length');
+  assert.equal(await handsText(page), '0', 'dragging never changes the chemistry');
 });
 
 const TALL = { viewport: { width: 1200, height: 1000 } };   // tall enough for the table to start open

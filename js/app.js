@@ -98,7 +98,10 @@
       inspector: doc.getElementById('inspector'),
       handsCount: doc.getElementById('hands-count'),
       formula: doc.getElementById('formula'),
-      hint: doc.getElementById('canvas-hint')
+      hint: doc.getElementById('canvas-hint'),
+      undoBtn: doc.getElementById('undo-btn'),
+      clearBtn: doc.getElementById('clear-btn'),
+      trash: doc.getElementById('trash')
     });
     table = root.CFTable.create({
       grid: doc.getElementById('table-grid'),

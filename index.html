@@ -28,6 +28,14 @@
     <svg id="canvas" class="canvas" role="group" data-i18n-aria="canvas.aria" aria-label="Experiment table"></svg>
     <p id="canvas-hint" class="canvas-hint" data-i18n="canvas.hint"></p>
     <div id="inspector" class="inspector" role="status" hidden></div>
+    <div class="controls">
+      <button id="undo-btn" class="ctl-btn" type="button" data-i18n="controls.undo">Undo</button>
+      <button id="clear-btn" class="ctl-btn" type="button" data-i18n="controls.clear">Clear all</button>
+    </div>
+    <div id="trash" class="trash" role="img" data-i18n-aria="controls.trashAria" aria-label="Drag an atom here to delete it">
+      <span class="trash-icon" aria-hidden="true">&#128465;</span>
+      <span class="trash-label" data-i18n="controls.trash">Trash</span>
+    </div>
   </main>
 
   <aside id="info" class="info" role="dialog" hidden></aside>
@@ -43,6 +51,7 @@
   <script src="js/data.js"></script>
   <script src="js/i18n.js"></script>
   <script src="js/logic.js"></script>
+  <script src="js/physics.js"></script>
   <script src="js/ui-table.js"></script>
   <script src="js/ui-canvas.js"></script>
   <script src="js/app.js"></script>
