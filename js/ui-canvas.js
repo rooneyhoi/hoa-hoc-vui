@@ -42,6 +42,8 @@
     var undoBtn = opts.undoBtn;
     var clearBtn = opts.clearBtn;
     var trashEl = opts.trash;
+    var labelsEl = opts.groupLabels;
+    var noteEl = opts.note;
     var onChange = opts.onChange || function () {};
 
     var state = L.createState();
@@ -49,7 +51,8 @@
     var width = 600, height = 400;
     var atomEls = {};       // id -> <g>
     var bondEls = {};       // "a-b" -> { line, badge }
-    var selectedId = null;
+    var selection = [];       // atom ids picked by tap or keyboard (max 2, SPEC keyboard fallback)
+    var labelEls = {};        // group key -> <div> (group state messages, FR-B8)
     var drag = null;
     var preview = null;     // { from, to } while a drag is near a legal partner
     var rafId = null;
@@ -126,7 +129,7 @@
     function addAtomAt(symbol, x, y) {
       remember();
       var id = L.addAtom(state, symbol, clampX(x), clampY(y));
-      selectedId = null;
+      selection = [];
       commit();
       kick();     // a new atom may overlap a neighbour
       return id;
@@ -147,14 +150,14 @@
     function deleteAtom(id) {
       remember();
       L.removeAtom(state, id);
-      if (selectedId === id) selectedId = null;
+      selection = selection.filter(function (i) { return i !== id; });
       commit();
     }
 
     function undo() {
       if (!history.length) return;
       state = JSON.parse(history.pop());
-      selectedId = null;
+      selection = [];
       preview = null;
       commit();
     }
@@ -165,7 +168,7 @@
       remember();
       state.atoms = [];
       state.bonds = [];
-      selectedId = null;
+      selection = [];
       commit();
     }
 
@@ -219,7 +222,7 @@
       var g = atomEls[atom.id];
       if (!g) {
         var style = D.ATOM_STYLE[atom.symbol];
-        g = svgEl('g', { 'data-atom': atom.id, 'data-sym': atom.symbol }, 'atom');
+        g = svgEl('g', { 'data-atom': atom.id, 'data-sym': atom.symbol, tabindex: '0', role: 'button' }, 'atom');
         g.appendChild(svgEl('circle', { r: ATOM_R, fill: style.fill }, 'atom-body'));
         var text = svgEl('text', { fill: style.ink, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, 'atom-symbol');
         text.textContent = atom.symbol;
@@ -229,7 +232,7 @@
         atomEls[atom.id] = g;
       }
       g.setAttribute('transform', 'translate(' + atom.x.toFixed(1) + ',' + atom.y.toFixed(1) + ')');
-      g.setAttribute('class', 'atom' + (selectedId === atom.id ? ' selected' : '') +
+      g.setAttribute('class', 'atom' + (selection.indexOf(atom.id) !== -1 ? ' selected' : '') +
         (drag && drag.moved && drag.id === atom.id ? ' dragging' : ''));
       g.setAttribute('aria-label', I.t('atom.aria', { sym: atom.symbol, free: L.freeHands(state, atom.id) }));
       var nubs = makeNubs(atom);
@@ -292,10 +295,9 @@
       previewLayer.appendChild(svgEl('line', { x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y }, 'preview-line'));
     }
 
-    function renderStatus() {
+    function renderStatus(gs) {
       var free = L.totalFreeHands(state);
       handsEl.textContent = free;
-      var gs = L.groups(state);
       var anyOpen = gs.some(function (g) { return !L.isClosed(g); });
       formulaEl.textContent = gs.length ? L.formatFormula(L.canvasFormula(state)) : I.t('formula.empty');
       // Muted while any group is open, full strength once everything is closed.
@@ -305,8 +307,82 @@
       if (clearBtn) clearBtn.disabled = state.atoms.length === 0;
     }
 
+    // FR-B8: the state of every group, shown next to it, in the current language.
+    function renderGroups(gs) {
+      var closedIds = {}, knownIds = {}, closedFormulas = [];
+      var live = {};
+      gs.forEach(function (g) {
+        var key = String(g.ids[0]);
+        live[key] = true;
+        var closed = L.isClosed(g);
+        var formula = L.formulaOf(g);
+        var match = closed ? L.matchLibrary(formula) : null;
+        var free = 0;
+        g.atoms.forEach(function (a) { free += L.freeHands(state, a.id); });
+        var title, lines = [], card = false;
+        if (closed) {
+          g.ids.forEach(function (id) { closedIds[id] = true; if (match) knownIds[id] = true; });
+          if (closedFormulas.indexOf(formula) === -1) closedFormulas.push(formula);
+          if (match) {
+            title = '\u2713 ' + I.t('lib.' + match.id + '.name');
+            lines.push(I.t('lib.' + match.id + '.fact'));
+          } else {
+            title = '\u2713 ' + I.t('group.unknown');
+            // FR-B13: the honest partial answer to "why not CO3".
+            if (L.hasBond(g, 'O', 'O')) lines.push(I.t('group.ooHint'));
+          }
+        } else {
+          title = I.t(free === 1 ? 'group.open.one' : 'group.open.many', { n: free });
+          // FR-B12: CO is real, the hands model just cannot explain it.
+          if (formula === 'CO') { lines.push(I.t('group.coLimit')); card = true; }
+        }
+
+        var el = labelEls[key];
+        if (!el) {
+          el = labelEls[key] = root.document.createElement('div');
+          labelsEl.appendChild(el);
+        }
+        el.className = 'group-label ' + (closed ? (match ? 'known' : 'unknown') : 'open') + (card ? ' card' : '');
+        el.textContent = '';
+        var head = root.document.createElement('strong');
+        head.textContent = title;
+        el.appendChild(head);
+        lines.forEach(function (text) {
+          var p = root.document.createElement('p');
+          p.textContent = text;
+          el.appendChild(p);
+        });
+
+        // Place it under the group (above if there is no room).
+        var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        g.atoms.forEach(function (a) {
+          minX = Math.min(minX, a.x); maxX = Math.max(maxX, a.x);
+          minY = Math.min(minY, a.y); maxY = Math.max(maxY, a.y);
+        });
+        var halfW = (el.offsetWidth || 240) / 2, h = el.offsetHeight || 40;
+        var left = Math.min(Math.max((minX + maxX) / 2, halfW + 8), Math.max(halfW + 8, width - halfW - 8));
+        var top = maxY + ATOM_R + 16;
+        if (top + h > height - 8) top = Math.max(8, minY - ATOM_R - 16 - h);
+        el.style.left = left + 'px';
+        el.style.top = top + 'px';
+      });
+      Object.keys(labelEls).forEach(function (key) {
+        if (!live[key]) { labelsEl.removeChild(labelEls[key]); delete labelEls[key]; }
+      });
+      Object.keys(atomEls).forEach(function (id) {
+        var cls = 'atom' + (selection.indexOf(Number(id)) !== -1 ? ' selected' : '') +
+          (drag && drag.moved && drag.id === Number(id) ? ' dragging' : '') +
+          (closedIds[id] ? ' closed' : '') + (knownIds[id] ? ' known' : '');
+        atomEls[id].setAttribute('class', cls);
+      });
+      // "Separate pieces": two or more closed groups that are different substances side by side.
+      var separate = closedFormulas.length >= 2;
+      noteEl.hidden = !separate;
+      noteEl.textContent = separate ? I.t('group.separate') : '';
+    }
+
     function renderInspector() {
-      var atom = selectedId !== null ? atomById(selectedId) : null;
+      var atom = selection.length ? atomById(selection[selection.length - 1]) : null;
       if (!atom || (drag && drag.moved)) { inspectorEl.hidden = true; return; }
       var b = L.handsBreakdown(state, atom.id);
       var sum = b.orders.join(' + ');
@@ -329,7 +405,7 @@
       Object.keys(atomEls).forEach(function (id) {
         if (!liveAtoms[id]) { atomLayer.removeChild(atomEls[id]); delete atomEls[id]; }
       });
-      if (selectedId !== null && !liveAtoms[selectedId]) selectedId = null;
+      selection = selection.filter(function (i) { return liveAtoms[i]; });
 
       var liveBonds = {};
       state.bonds.forEach(function (b) { liveBonds[bondKey(b)] = true; renderBond(b); });
@@ -341,7 +417,9 @@
         }
       });
       renderPreview();
-      renderStatus();
+      var gs = L.groups(state);
+      renderStatus(gs);
+      renderGroups(gs);
       renderInspector();
     }
 
@@ -352,7 +430,7 @@
       var atomNode = e.target.closest ? e.target.closest('[data-atom]') : null;
       if (!atomNode) {
         // Tap on empty canvas clears the selection.
-        if (selectedId !== null) { selectedId = null; render(); }
+        if (selection.length) { selection = []; render(); }
         return;
       }
       var id = Number(atomNode.getAttribute('data-atom'));
@@ -372,7 +450,7 @@
       if (!drag.moved) {
         if (Math.hypot(p.x - drag.px, p.y - drag.py) < TAP_SLOP) return;
         drag.moved = true;
-        selectedId = null;
+        selection = [];
       }
       // Only the grabbed atom follows the pointer; bonded neighbours follow through the springs.
       var a = atomById(drag.id);
@@ -393,7 +471,7 @@
       if (!d.moved) {
         // Tap: select (or deselect) the atom and show its hands accounting.
         drag = null;
-        selectedId = selectedId === d.id ? null : d.id;
+        selection = selection.length === 1 && selection[0] === d.id ? [] : [d.id];
         render();
         return;
       }
@@ -419,10 +497,52 @@
     if (undoBtn) undoBtn.addEventListener('click', undo);
     if (clearBtn) clearBtn.addEventListener('click', clearAll);
 
+    // ---- keyboard fallback (SPEC section 10) ----------------------------------
+    // Tab to an atom, Enter selects it (two at most), B bonds the two or cycles their bond order,
+    // Delete removes, Escape clears the selection.
+    function focusedAtomId() {
+      var node = root.document.activeElement;
+      var atom = node && node.closest ? node.closest('[data-atom]') : null;
+      return atom && stage.contains(atom) ? Number(atom.getAttribute('data-atom')) : null;
+    }
+
+    function toggleSelection(id) {
+      var at = selection.indexOf(id);
+      if (at !== -1) selection.splice(at, 1);
+      else { selection.push(id); if (selection.length > 2) selection.shift(); }
+      render();
+    }
+
+    function bondSelected() {
+      if (selection.length !== 2) return;
+      var a = selection[0], b = selection[1];
+      if (L.bondOrder(state, a, b) > 0) { cycleBond(a, b); return; }
+      if (!L.canBond(state, a, b, 1)) return;
+      remember();
+      L.setBond(state, a, b, 1);
+      commit();
+      kick();
+    }
+
     root.document.addEventListener('keydown', function (e) {
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId !== null && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      var focused = focusedAtomId();
+      if ((e.key === 'Delete' || e.key === 'Backspace') && (selection.length || focused !== null)) {
         e.preventDefault();
-        deleteAtom(selectedId);
+        var ids = selection.length ? selection.slice() : [focused];
+        remember();
+        ids.forEach(function (id) { L.removeAtom(state, id); });
+        selection = [];
+        commit();
+      } else if (e.key === 'Enter' && focused !== null) {
+        e.preventDefault();
+        toggleSelection(focused);
+      } else if ((e.key === 'b' || e.key === 'B') && selection.length === 2) {
+        e.preventDefault();
+        bondSelected();
+      } else if (e.key === 'Escape' && selection.length) {
+        selection = [];
+        render();
       }
     });
 

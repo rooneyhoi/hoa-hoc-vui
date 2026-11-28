@@ -19,6 +19,10 @@
   </section>
 
   <section id="table-drawer" class="table-drawer" hidden>
+    <div class="table-toolbar">
+      <button id="hands-toggle" class="ctl-btn" type="button" aria-pressed="false" data-i18n="table.hands">Show hands per column</button>
+      <span id="column-caption" class="column-caption" aria-live="polite"></span>
+    </div>
     <div class="table-scroll">
       <div id="table-grid" class="table-grid"></div>
     </div>
@@ -27,6 +31,7 @@
   <main class="stage" id="stage">
     <svg id="canvas" class="canvas" role="group" data-i18n-aria="canvas.aria" aria-label="Experiment table"></svg>
     <p id="canvas-hint" class="canvas-hint" data-i18n="canvas.hint"></p>
+    <div id="group-labels" class="group-labels"></div>
     <div id="inspector" class="inspector" role="status" hidden></div>
     <div class="controls">
       <button id="undo-btn" class="ctl-btn" type="button" data-i18n="controls.undo">Undo</button>
@@ -40,13 +45,24 @@
 
   <aside id="info" class="info" role="dialog" hidden></aside>
 
+  <section class="collection" aria-labelledby="collection-title">
+    <span id="collection-title" class="collection-title" data-i18n="collection.title">Collection</span>
+    <div id="collection" class="collection-slots"></div>
+    <p id="collection-hint" class="collection-hint" aria-live="polite" hidden></p>
+  </section>
+
   <section class="status">
     <div class="hands-counter">
       <span data-i18n="hands.label">Free hands</span>:
       <strong id="hands-count" class="hands-count">0</strong>
     </div>
-    <div id="formula" class="formula muted" aria-live="polite"></div>
+    <div class="formula-box">
+      <div id="formula" class="formula muted" aria-live="polite"></div>
+      <p id="note" class="note" hidden></p>
+    </div>
   </section>
+
+  <footer class="footer" data-i18n="footer.simplified">This model is simplified. Higher grades will add more.</footer>
 
   <script src="js/data.js"></script>
   <script src="js/i18n.js"></script>
@@ -54,6 +70,7 @@
   <script src="js/physics.js"></script>
   <script src="js/ui-table.js"></script>
   <script src="js/ui-canvas.js"></script>
+  <script src="js/ui-collection.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

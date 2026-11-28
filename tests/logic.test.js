@@ -307,6 +307,27 @@ test('AT-21: hasBond finds O-O links and nothing else', () => {
   assert.equal(L.hasBond(onlyGroup(caOCa.state), 'O', 'O'), false);
 });
 
+test('AT-22: libraryMatches lists the substances of closed groups only, without duplicates', () => {
+  const { state } = build(
+    [['H', 0], ['O', 50], ['H', 100], ['H', 200], ['O', 250], ['H', 300], ['O', 400], ['C', 450], ['O', 500], ['C', 700], ['O', 750]],
+    [[0, 1, 1], [1, 2, 1], [3, 4, 1], [4, 5, 1], [6, 7, 2], [7, 8, 2], [9, 10, 2]]
+  );
+  // 2 water, 1 CO2, and an open lone C=O.
+  assert.deepEqual(L.libraryMatches(state).map((s) => s.formula), ['H2O', 'CO2']);
+  assert.deepEqual(L.libraryMatches(L.createState()), []);
+  // Closed but unknown substances are not "found".
+  const unknown = build(['Ca', 'Ca', 'Ca', 'C', 'O'], [[0, 3, 1], [0, 4, 1], [1, 3, 1], [1, 4, 1], [2, 3, 2]]);
+  assert.deepEqual(L.libraryMatches(unknown.state), []);
+});
+
+test('AT-23: symbolsOfFormula gives the hint atoms in display order', () => {
+  assert.deepEqual(L.symbolsOfFormula('CaCO3'), ['Ca', 'C', 'O']);
+  assert.deepEqual(L.symbolsOfFormula('H2O'), ['H', 'O']);
+  assert.deepEqual(L.symbolsOfFormula('NaCl'), ['Na', 'Cl']);
+  assert.deepEqual(L.symbolsOfFormula('N2'), ['N']);
+  assert.deepEqual(L.symbolsOfFormula(''), []);
+});
+
 test('formatFormula renders subscripts only after letters', () => {
   assert.equal(L.formatFormula('CaCO3'), 'CaCO₃');
   assert.equal(L.formatFormula('2 H2O + CO2'), '2 H₂O + CO₂');

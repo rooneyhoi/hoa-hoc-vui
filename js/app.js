@@ -7,7 +7,8 @@
   var doc = root.document;
 
   var LANG_KEY = 'cf.lang';
-  var canvas, table;
+  var COLLECTION_KEY = 'cf.collection';
+  var canvas, table, collection;
 
   // localStorage may be missing or throw (private mode, blocked storage): never depend on it.
   function readStore(key) {
@@ -68,6 +69,7 @@
     buildLangButtons();
     buildShelf();
     if (table) table.refreshLabels();
+    if (collection) collection.render();
     if (canvas) canvas.render();
   }
 
@@ -92,6 +94,14 @@
     I.applyToDom(doc);
 
     var stage = doc.getElementById('stage');
+    collection = root.CFCollection.create({
+      container: doc.getElementById('collection'),
+      hint: doc.getElementById('collection-hint'),
+      store: {
+        read: function () { return readStore(COLLECTION_KEY); },
+        write: function (value) { writeStore(COLLECTION_KEY, value); }
+      }
+    });
     canvas = root.CFCanvas.create({
       svg: doc.getElementById('canvas'),
       stage: stage,
@@ -101,11 +111,16 @@
       hint: doc.getElementById('canvas-hint'),
       undoBtn: doc.getElementById('undo-btn'),
       clearBtn: doc.getElementById('clear-btn'),
-      trash: doc.getElementById('trash')
+      trash: doc.getElementById('trash'),
+      groupLabels: doc.getElementById('group-labels'),
+      note: doc.getElementById('note'),
+      onChange: function (state) { collection.record(root.CFLogic.libraryMatches(state)); }
     });
     table = root.CFTable.create({
       grid: doc.getElementById('table-grid'),
       info: doc.getElementById('info'),
+      handsToggle: doc.getElementById('hands-toggle'),
+      caption: doc.getElementById('column-caption'),
       onAdd: function (symbol) { canvas.addAtomFree(symbol); },
       onDrop: function (symbol, clientX, clientY) {
         var r = stage.getBoundingClientRect();

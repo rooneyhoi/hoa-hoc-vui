@@ -256,6 +256,231 @@ check('FR-B11', 'physics: dragging an atom takes its molecule along; layout sett
   assert.equal(await handsText(page), '0', 'dragging never changes the chemistry');
 });
 
+// Add two atoms (ids n, n+1) and drag the second next to the first so that they auto-bond.
+async function bondPair(page, firstId, symA, symB, orderTaps = 0) {
+  await addAtoms(page, [symA, symB]);
+  await dragNear(page, firstId + 1, firstId, 70, 0);
+  for (let i = 0; i < orderTaps; i++) await page.click(`.badge[data-badge="${firstId}-${firstId + 1}"]`);
+}
+const labelTexts = (page) => page.$$eval('.group-label', (n) => n.map((x) => x.textContent));
+const BIG = { viewport: { width: 1100, height: 820 } };
+
+check('FR-B8', 'group states: open count, closed known (name + fact + glow), closed unknown, separate pieces', async (browser) => {
+  const page = await openPage(browser, BIG);
+  await addAtoms(page, ['H']);
+  assert.deepEqual(await labelTexts(page), ['1 hand still free']);
+
+  // H-O-H: water.
+  await addAtoms(page, ['O']);
+  await dragNear(page, 2, 1, 70, 0);
+  assert.deepEqual(await labelTexts(page), ['2 hands still free'.replace('2', '1').replace('hands', 'hand')], 'H-O still has one free hand');
+  await addAtoms(page, ['H']);
+  await dragNear(page, 3, 2, 70, 0);
+  const [water] = await labelTexts(page);
+  assert.match(water, /^✓ water/);
+  assert.match(water, /Most of Earth's surface/);
+  assert.equal(await page.$$eval('g.atom.known', (n) => n.length), 3, 'soft green glow on the closed known group');
+  assert.equal(await page.$eval('.group-label', (n) => n.classList.contains('known')), true);
+  assert.equal(await page.$eval('#note', (n) => n.hidden), true, 'one group: no separate-pieces note');
+  await shot(page, 'm4-water.png');
+
+  // Na-Na: every hand holds a hand, but it is not in the library.
+  await bondPair(page, 4, 'Na', 'Na');
+  const texts = await labelTexts(page);
+  assert.equal(texts.length, 2);
+  const unknown = texts.find((t) => t.includes('does this substance really exist'));
+  assert.ok(unknown, 'closed but unknown shows the honest message');
+  assert.ok(!unknown.includes('O–O'), 'no O-O hint without an O-O bond');
+  assert.ok(unknown.startsWith('✓'), 'check icon on every closed group, colour is never the only signal');
+  // Two closed groups with different formulas (H2O and Na2), even if one is unknown: separate pieces.
+  assert.equal(await page.$eval('#note', (n) => n.hidden), false);
+  assert.equal(await page.$eval('#note', (n) => n.textContent), 'Separate pieces, not one substance.');
+  assert.deepEqual(page.problems, []);
+});
+
+check('FR-B8b', 'separate pieces note only for different substances; identical groups collapse to 2 H2', async (browser) => {
+  const page = await openPage(browser, BIG);
+  await bondPair(page, 1, 'H', 'H');
+  await bondPair(page, 3, 'H', 'H');
+  assert.equal(await formulaText(page), '2 H₂');
+  assert.equal(await page.$eval('#note', (n) => n.hidden), true, 'two identical groups: no note');
+  await bondPair(page, 5, 'Cl', 'Cl');
+  // R7 orders groups by x, so either order is right; what matters is the merge and the plus.
+  assert.ok(['2 H₂ + Cl₂', 'Cl₂ + 2 H₂'].includes(await formulaText(page)), await formulaText(page));
+  assert.equal(await page.$eval('#note', (n) => n.textContent), 'Separate pieces, not one substance.');
+  assert.equal(await page.$eval('#note', (n) => n.hidden), false);
+});
+
+check('FR-B12/B13', 'CO shows the model-limit card; a CO3 built with O-O shows the hint', async (browser) => {
+  const co = await openPage(browser, BIG);
+  await bondPair(co, 1, 'C', 'O', 1);                      // C=O
+  const [coText] = await labelTexts(co);
+  assert.match(coText, /2 hands still free/);
+  assert.match(coText, /Carbon monoxide \(CO\) is a real, poisonous gas/);
+  assert.equal(await co.$eval('.group-label', (n) => n.classList.contains('card')), true);
+
+  const page = await openPage(browser, BIG);
+  await addAtoms(page, ['C', 'O']);
+  await dragNear(page, 2, 1, 70, 0);
+  await page.click('.badge[data-badge="1-2"]');            // C=O1
+  await addAtoms(page, ['O']);
+  await dragNear(page, 3, 1, -70, 0);                      // C-O2
+  await addAtoms(page, ['O']);
+  await dragNear(page, 4, 1, 0, 70);                       // C-O3
+  assert.equal(await handsText(page), '2');
+  assert.match((await labelTexts(page))[0], /2 hands still free/);
+  assert.ok(!(await labelTexts(page))[0].includes('Carbon monoxide'), 'card only for formula CO');
+  await dragNear(page, 4, 3, 0, 70);                       // O3 next to O2: O-O closes the ring
+  assert.equal(await handsText(page), '0');
+  assert.equal(await formulaText(page), 'CO₃');
+  const [text] = await labelTexts(page);
+  assert.match(text, /does this substance really exist/);
+  assert.match(text, /Here one O holds hands with another O/);
+  assert.equal(await page.$eval('.group-label', (n) => n.classList.contains('unknown')), true);
+  await shot(page, 'm4-co3.png');
+  assert.deepEqual(page.problems, []);
+});
+
+check('FR-B10', 'collection: 14 slots, formula hidden until found, hint, persists after reload', async (browser) => {
+  const page = await openPage(browser, BIG);
+  assert.equal(await page.$$eval('.slot', (n) => n.length), 14);
+  assert.equal(await page.$$eval('.slot.found', (n) => n.length), 0);
+  const locked = await page.$eval('.slot[data-formula="CaCO3"]', (n) => n.textContent + '|' + n.getAttribute('aria-label'));
+  assert.ok(!/CaCO|CO₃/.test(locked), 'formula of an undiscovered substance is hidden: ' + locked);
+  await page.click('.slot[data-formula="CaCO3"]');
+  assert.equal(await page.$eval('#collection-hint', (n) => n.textContent), 'Uses: Ca, C, O');
+  await page.click('.slot[data-formula="H2O"]');
+  assert.equal(await page.$eval('#collection-hint', (n) => n.textContent), 'Uses: H, O');
+
+  await addAtoms(page, ['H', 'O', 'H']);
+  await dragNear(page, 2, 1, 70, 0);
+  await dragNear(page, 3, 2, 70, 0);
+  assert.equal(await page.$eval('.slot[data-formula="H2O"] .slot-main', (n) => n.textContent), 'H₂O');
+  assert.equal(await page.$eval('.slot[data-formula="H2O"]', (n) => n.classList.contains('found')), true);
+  assert.equal(await page.evaluate(() => localStorage.getItem('cf.collection')), '["H2O"]');
+  // The H2O slot was the open one: now that it is found, its hint turns into the fun fact.
+  assert.match(await page.$eval('#collection-hint', (n) => n.textContent), /Most of Earth's surface/, 'a found slot shows its fun fact');
+  await page.click('.slot[data-formula="H2O"]');
+  assert.equal(await page.$eval('#collection-hint', (n) => n.hidden), true, 'tapping the open slot closes the hint');
+  await page.click('.slot[data-formula="H2O"]');
+  await shot(page, 'm4-collection.png');
+
+  await page.reload();
+  assert.equal(await page.$$eval('.slot.found', (n) => n.length), 1, 'found substance persists');
+  assert.equal(await page.$eval('.slot[data-formula="H2O"]', (n) => n.classList.contains('found')), true);
+  // Corrupt stored data must not break the app.
+  await page.evaluate(() => localStorage.setItem('cf.collection', '{not json'));
+  await page.reload();
+  assert.equal(await page.$$eval('.slot', (n) => n.length), 14);
+  assert.deepEqual(page.problems, []);
+});
+
+check('UT-7', 'localStorage disabled: app still works, collection just does not persist', async (browser) => {
+  const page = await openPage(browser, {
+    ...BIG,
+    init: () => Object.defineProperty(window, 'localStorage', { get() { throw new Error('storage blocked'); } })
+  });
+  await page.waitForSelector('.shelf-atom');
+  await page.click('.lang-btn[data-lang="de"]');           // language switch must not throw either
+  assert.equal(await page.$eval('.hands-counter span', (n) => n.textContent), 'Freie Hände');
+  await addAtoms(page, ['H', 'O', 'H']);
+  await dragNear(page, 2, 1, 70, 0);
+  await dragNear(page, 3, 2, 70, 0);
+  assert.equal(await page.$eval('.slot[data-formula="H2O"]', (n) => n.classList.contains('found')), true, 'works within the session');
+  await page.reload();
+  assert.equal(await page.$$eval('.slot.found', (n) => n.length), 0, 'nothing persisted');
+  assert.equal(await page.$eval('.hands-counter span', (n) => n.textContent), 'Free hands', 'language fell back to default');
+  assert.deepEqual(page.problems, []);
+});
+
+check('UT-8', 'prefers-reduced-motion: no pulsing, springs settle immediately', async (browser) => {
+  const reduced = await openPage(browser, { ...BIG, context: { reducedMotion: 'reduce' } });
+  await addAtoms(reduced, ['H', 'O']);
+  assert.equal(await reduced.$eval('.nub.free', (n) => getComputedStyle(n).animationName), 'none');
+  const normal = await openPage(browser, BIG);
+  await addAtoms(normal, ['H', 'O']);
+  assert.equal(await normal.$eval('.nub.free', (n) => getComputedStyle(n).animationName), 'pulse');
+
+  // Reduced motion: right after releasing the drag the bond is already at the rest length.
+  const a = await atomById(reduced, 1), b = await atomById(reduced, 2);
+  await reduced.mouse.move(b.x, b.y);
+  await reduced.mouse.down();
+  await reduced.mouse.move(a.x + 70, a.y, { steps: 8 });
+  await reduced.mouse.up();
+  const [h, o] = [await atomById(reduced, 1), await atomById(reduced, 2)];
+  assert.ok(Math.abs(Math.hypot(h.x - o.x, h.y - o.y) - 100) < 3, 'settled with no animation');
+  assert.equal(await badgeCount(reduced), 1);
+  // Free hands are still distinguishable without animation (static dashed ring, SPEC section 7).
+  assert.equal(await reduced.$eval('.nub.free', (n) => getComputedStyle(n).strokeDasharray !== 'none'), true);
+});
+
+check('FR-A5/A6', 'hands-per-column row and column highlight', async (browser) => {
+  const page = await openPage(browser, TALL);
+  const visible = () => page.$$eval('.hands-cell', (n) => n.filter((c) => getComputedStyle(c).display !== 'none').length);
+  assert.equal(await visible(), 0, 'off by default');
+  await page.click('#hands-toggle');
+  assert.equal(await page.$eval('#hands-toggle', (n) => n.getAttribute('aria-pressed')), 'true');
+  assert.equal(await visible(), 8, 'groups 1, 2, 13-18; transition metals show nothing');
+  const values = await page.$$eval('.hands-cell', (n) => Object.fromEntries(n.map((c) => [c.dataset.group, c.textContent])));
+  assert.deepEqual(values, { 1: '1', 2: '2', 13: '3', 14: '4', 15: '3', 16: '2', 17: '1', 18: '0' });
+
+  const hl = () => page.$$eval('.tile.col-hl', (n) => n.map((t) => t.dataset.sym).join(','));
+  await page.hover('.tile[data-sym="Na"]');
+  assert.equal(await hl(), 'H,Li,Na,K,Rb,Cs,Fr');
+  assert.equal(await page.$eval('#column-caption', (n) => n.textContent), 'Same column, same number of hands');
+  await page.mouse.move(5, 500);
+  assert.equal(await hl(), '', 'hover highlight goes away');
+  await page.hover('.tile[data-sym="Fe"]');
+  assert.equal(await page.$eval('#column-caption', (n) => n.textContent), '', 'no sentence for columns without a number');
+
+  // Tap pins the column (touch has no hover); tapping the same tile again unpins.
+  await page.click('.tile[data-sym="Cl"]');
+  await page.mouse.move(5, 500);
+  assert.equal(await hl(), 'F,Cl,Br,I,At,Ts');
+  assert.equal(await page.$eval('.hands-cell.col-hl', (n) => n.textContent), '1');
+  await page.click('.tile[data-sym="Cl"]');
+  await page.mouse.move(5, 500);
+  assert.equal(await hl(), '');
+  await page.click('#hands-toggle');
+  assert.equal(await visible(), 0);
+  await shot(page, 'm4-hands.png');
+});
+
+check('FR-B14', 'keyboard fallback: Tab to atoms, Enter selects, B bonds and cycles, Delete removes', async (browser) => {
+  const page = await openPage(browser, BIG);
+  await addAtoms(page, ['C', 'O']);
+  assert.equal(await page.$$eval('g.atom[tabindex="0"]', (n) => n.length), 2);
+  // Real Tab navigation: from the last control before the canvas, Tab reaches the first atom.
+  await page.focus('#table-toggle');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.atom), '1');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.$eval('g.atom[data-atom="1"]', (n) => n.classList.contains('selected')), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.atom), '2');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('b');
+  assert.equal(await badgeText(page, '1-2'), '1');
+  await page.keyboard.press('b');
+  assert.equal(await badgeText(page, '1-2'), '2', 'B again cycles the order like FR-B3');
+  assert.equal(await handsText(page), '2');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$$eval('g.atom.selected', (n) => n.length), 0);
+  // Select again, then Delete removes the selected atoms.
+  await page.focus('g.atom[data-atom="1"]'); await page.keyboard.press('Enter');
+  await page.keyboard.press('Delete');
+  assert.equal((await atomCenters(page)).length, 1, 'selected atom deleted, partner stays');
+  assert.equal(await badgeCount(page), 0);
+  assert.deepEqual(page.problems, []);
+});
+
+check('FR-L3', 'footer sentence is translated', async (browser) => {
+  const page = await openPage(browser, BIG);
+  assert.equal(await page.$eval('.footer', (n) => n.textContent), 'This model is simplified. Higher grades will add more.');
+  await page.click('.lang-btn[data-lang="vi"]');
+  assert.equal(await page.$eval('.footer', (n) => n.textContent), 'Mô hình này đã được đơn giản hóa. Các lớp trên sẽ học thêm.');
+});
+
 const TALL = { viewport: { width: 1200, height: 1000 } };   // tall enough for the table to start open
 const shot = async (page, name) => {
   if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, name) });

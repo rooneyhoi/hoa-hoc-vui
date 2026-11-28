@@ -244,6 +244,22 @@
     return null;
   }
 
+  // FR-B10: library entries for every closed group on the canvas (what the child has "found").
+  function libraryMatches(state) {
+    var found = [];
+    groups(state).forEach(function (g) {
+      if (!isClosed(g)) return;
+      var hit = matchLibrary(formulaOf(g));
+      if (hit && found.indexOf(hit) === -1) found.push(hit);
+    });
+    return found;
+  }
+
+  // FR-B10 hint: element symbols of a formula string in display order, "CaCO3" -> ["Ca","C","O"].
+  function symbolsOfFormula(formulaString) {
+    return formulaString.match(/[A-Z][a-z]?/g) || [];
+  }
+
   // FR-B13: does the group contain a bond between an atom `symA` and an atom `symB`?
   function hasBond(group, symA, symB) {
     var sym = {};
@@ -271,6 +287,8 @@
     formatFormula: formatFormula,
     canvasFormula: canvasFormula,
     matchLibrary: matchLibrary,
+    libraryMatches: libraryMatches,
+    symbolsOfFormula: symbolsOfFormula,
     hasBond: hasBond
   };
 }));

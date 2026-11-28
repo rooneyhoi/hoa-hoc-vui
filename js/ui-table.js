@@ -32,7 +32,11 @@
     var infoEl = opts.info;
     var onAdd = opts.onAdd;           // (symbol) -> void
     var onDrop = opts.onDrop;         // (symbol, clientX, clientY) -> void
+    var handsToggle = opts.handsToggle;
+    var caption = opts.caption;
     var currentSymbol = null;
+    var pinned = null;                // { group, symbol } while a column is pinned by a tap (FR-A6)
+    var hovered = null;               // group under the pointer
     var suppressClick = false;
     var tiles = {};                   // symbol -> button
 
@@ -86,9 +90,41 @@
 
     // ---- table --------------------------------------------------------------
 
+    // ---- hands per column (FR-A5) and column highlight (FR-A6) --------------
+
+    function highlightedGroup() {
+      return pinned ? pinned.group : hovered;
+    }
+
+    function applyHighlight() {
+      var group = highlightedGroup();
+      Array.prototype.forEach.call(grid.querySelectorAll('[data-group]'), function (n) {
+        n.classList.toggle('col-hl', group !== null && n.getAttribute('data-group') === String(group));
+      });
+      // The sentence is only true for columns that have a hands number.
+      var known = group !== null && Object.prototype.hasOwnProperty.call(D.HANDS_BY_GROUP, group);
+      caption.textContent = known ? I.t('table.column') : '';
+    }
+
+    function setHandsRow(on) {
+      grid.classList.toggle('show-hands', on);
+      handsToggle.setAttribute('aria-pressed', String(on));
+    }
+
     function build() {
       grid.textContent = '';
       tiles = {};
+      // Row 1: hands per main-group column. Transition metals get no number (SPEC FR-A5).
+      Object.keys(D.HANDS_BY_GROUP).forEach(function (g) {
+        var cell = doc.createElement('span');
+        cell.className = 'hands-cell';
+        cell.setAttribute('data-group', g);
+        cell.setAttribute('aria-label', D.HANDS_BY_GROUP[g] + ' ' + I.t('table.handsRow'));
+        cell.style.gridRow = 1;
+        cell.style.gridColumn = g;
+        cell.textContent = D.HANDS_BY_GROUP[g];
+        grid.appendChild(cell);
+      });
       D.ELEMENTS.forEach(function (e) {
         var btn = doc.createElement('button');
         btn.type = 'button';
@@ -113,8 +149,19 @@
           attachDrag(btn, e);
         }
         btn.setAttribute('aria-label', labelFor(e));
+        btn.addEventListener('pointerenter', function (ev) {
+          if (ev.pointerType === 'mouse') { hovered = e.group; applyHighlight(); }
+        });
+        btn.addEventListener('pointerleave', function () { hovered = null; applyHighlight(); });
         btn.addEventListener('click', function () {
           if (suppressClick) return;
+          // Tapping pins the column (touch has no hover); tapping the same tile again unpins it.
+          if (e.group !== null) {
+            pinned = pinned && pinned.symbol === e.symbol ? null : { group: e.group, symbol: e.symbol };
+          } else {
+            pinned = null;
+          }
+          applyHighlight();
           showInfo(e.symbol);
         });
         grid.appendChild(btn);
@@ -132,7 +179,15 @@
       });
     }
 
+    handsToggle.addEventListener('click', function () {
+      setHandsRow(handsToggle.getAttribute('aria-pressed') !== 'true');
+    });
+
     function refreshLabels() {
+      Array.prototype.forEach.call(grid.querySelectorAll('.hands-cell'), function (c) {
+        c.setAttribute('aria-label', D.HANDS_BY_GROUP[c.getAttribute('data-group')] + ' ' + I.t('table.handsRow'));
+      });
+      applyHighlight();
       D.ELEMENTS.forEach(function (e) {
         if (tiles[e.symbol]) tiles[e.symbol].setAttribute('aria-label', labelFor(e));
       });
