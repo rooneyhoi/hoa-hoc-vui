@@ -280,6 +280,14 @@ test('AT-20: snapCandidate picks the nearest legal partner within the snap radiu
   assert.equal(L.snapCandidate(t, a, R, SNAP), null);
 });
 
+test('AT-20: snapCandidate honours the exclude list (rigid group drag)', () => {
+  const s = L.createState();
+  const me = L.addAtom(s, 'O', 0, 0);
+  const mate = L.addAtom(s, 'H', 70, 0);
+  assert.equal(L.snapCandidate(s, me, 30, 24, [mate]), null);
+  assert.equal(L.snapCandidate(s, me, 30, 24, []), mate);
+});
+
 test('AT-21: hasBond finds O-O links and nothing else', () => {
   const co3 = build(['C', 'O', 'O', 'O'], [[0, 1, 2], [0, 2, 1], [0, 3, 1], [2, 3, 1]]);
   assert.equal(L.hasBond(onlyGroup(co3.state), 'O', 'O'), true);

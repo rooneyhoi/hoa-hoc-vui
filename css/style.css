@@ -1,0 +1,188 @@
+:root {
+  --bg: #f6f8fb;
+  --panel: #ffffff;
+  --ink: #1f2933;
+  --ink-soft: #52606d;
+  --line: #d5dde6;
+  --accent: #2563eb;
+  --ok: #15803d;
+  --ok-glow: rgba(34, 197, 94, 0.35);
+  --nub: #334155;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+/* Author styles such as display:flex would otherwise override the hidden attribute. */
+[hidden] { display: none !important; }
+
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  font-family: var(--font);
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.logo { margin: 0; font-size: 1.25rem; letter-spacing: 0.01em; }
+
+.shelf {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+
+.shelf-title { font-size: 0.85rem; color: var(--ink-soft); }
+.shelf-items { display: flex; gap: 10px; }
+
+.shelf-atom {
+  position: relative;
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 2px solid var(--nub);
+  font: 700 1.1rem var(--font);
+  cursor: pointer;
+}
+
+.shelf-atom:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.shelf-hands {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--nub);
+  color: #fff;
+  font: 600 0.75rem/22px var(--font);
+  text-align: center;
+}
+
+.stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 240px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 1px 1px, #d9e1ea 1px, transparent 0) 0 0 / 24px 24px,
+    var(--bg);
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.canvas-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0 24px;
+  color: var(--ink-soft);
+  font-size: 1.1rem;
+  text-align: center;
+  pointer-events: none;
+}
+
+.atom { cursor: grab; }
+.atom-body { stroke: var(--nub); stroke-width: 2; }
+.atom.selected .atom-body { stroke: var(--accent); stroke-width: 4; }
+.atom-symbol { font: 700 1.15rem var(--font); pointer-events: none; }
+
+.nub { fill: var(--panel); stroke: var(--nub); stroke-width: 2; }
+.nub.used { fill: var(--nub); }
+.nub.free {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.35); }
+}
+
+.bond-hit { stroke: transparent; stroke-width: 24; stroke-linecap: round; cursor: pointer; }
+.bond-stroke { stroke: var(--nub); stroke-width: 4; stroke-linecap: round; pointer-events: none; }
+.preview-line { stroke: var(--accent); stroke-width: 3; stroke-dasharray: 6 6; }
+
+.badge { cursor: pointer; }
+.badge-hit { fill: transparent; }
+.badge-dot { fill: var(--panel); stroke: var(--nub); stroke-width: 2; }
+.badge-text { font: 700 0.8rem var(--font); fill: var(--ink); pointer-events: none; }
+
+.inspector {
+  position: absolute;
+  max-width: min(320px, calc(100% - 16px));
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.15);
+  font-size: 0.95rem;
+  pointer-events: none;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
+.hands-counter { font-size: 1.1rem; white-space: nowrap; }
+.hands-count { font-size: 2rem; }
+
+.formula {
+  flex: 1;
+  min-width: 0;
+  font-size: 2.2rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.formula.muted { color: #8794a3; font-weight: 500; }
+.formula.muted:empty { font-size: 1rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nub.free { animation: none; }
+  .nub.free { stroke-width: 4; stroke-dasharray: 3 2; }
+}
+
+@media (max-width: 640px) {
+  .formula { font-size: 1.6rem; }
+  .status { gap: 12px; }
+}

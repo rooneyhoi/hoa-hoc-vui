@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Chemie Funny</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <h1 class="logo" data-i18n="app.title">Chemie Funny</h1>
+  </header>
+
+  <section class="shelf" aria-labelledby="shelf-title">
+    <span id="shelf-title" class="shelf-title" data-i18n="shelf.label">Atoms</span>
+    <div id="shelf" class="shelf-items"></div>
+  </section>
+
+  <main class="stage" id="stage">
+    <svg id="canvas" class="canvas" role="group" data-i18n-aria="canvas.aria" aria-label="Experiment table"></svg>
+    <p id="canvas-hint" class="canvas-hint" data-i18n="canvas.hint"></p>
+    <div id="inspector" class="inspector" role="status" hidden></div>
+  </main>
+
+  <section class="status">
+    <div class="hands-counter">
+      <span data-i18n="hands.label">Free hands</span>:
+      <strong id="hands-count" class="hands-count">0</strong>
+    </div>
+    <div id="formula" class="formula muted" aria-live="polite"></div>
+  </section>
+
+  <script src="js/data.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/logic.js"></script>
+  <script src="js/ui-canvas.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

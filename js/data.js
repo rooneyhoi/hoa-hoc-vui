@@ -24,6 +24,19 @@
     { z: 20, symbol: 'Ca', playable: true, hands: 2 }
   ];
 
+  // SPEC 4.1 suggested colors. `ink` is the text color, chosen per fill for WCAG AA contrast.
+  var ATOM_STYLE = {
+    H:  { fill: '#eef1f4', ink: '#1f2933' },
+    C:  { fill: '#4b5563', ink: '#ffffff' },
+    N:  { fill: '#2563eb', ink: '#ffffff' },
+    O:  { fill: '#dc2626', ink: '#ffffff' },
+    Na: { fill: '#7c3aed', ink: '#ffffff' },
+    Mg: { fill: '#166534', ink: '#ffffff' },
+    S:  { fill: '#facc15', ink: '#1f2933' },
+    Cl: { fill: '#86efac', ink: '#14532d' },
+    Ca: { fill: '#fb923c', ink: '#1f2933' }
+  };
+
   // symbol -> hands, derived so there is a single source of truth.
   var VALENCE = {};
   ELEMENTS.forEach(function (e) {
@@ -55,6 +68,7 @@
   return {
     ELEMENTS: ELEMENTS,
     VALENCE: VALENCE,
+    ATOM_STYLE: ATOM_STYLE,
     FORMULA_ORDER: FORMULA_ORDER,
     LIBRARY: LIBRARY,
     MAX_BOND_ORDER: 3

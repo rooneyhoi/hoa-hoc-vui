@@ -132,12 +132,15 @@
   }
 
   // FR-B2: nearest atom that `id` could auto-bond to. Pure geometry, the UI passes its sizes.
-  function snapCandidate(state, id, atomRadius, snapRadius) {
+  // `exclude` (optional array of ids) lets the UI skip the atoms of the group being dragged,
+  // so a rigid drag never auto-bonds an atom to its own group.
+  function snapCandidate(state, id, atomRadius, snapRadius, exclude) {
     var me = getAtom(state, id);
     if (!me || freeHands(state, id) < 1) return null;
     var best = null, bestDist = Infinity;
     state.atoms.forEach(function (other) {
       if (other.id === id) return;
+      if (exclude && exclude.indexOf(other.id) !== -1) return;
       if (freeHands(state, other.id) < 1) return;
       if (findBond(state, id, other.id)) return;
       var d = Math.sqrt(Math.pow(other.x - me.x, 2) + Math.pow(other.y - me.y, 2));
