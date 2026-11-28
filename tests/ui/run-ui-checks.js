@@ -110,6 +110,122 @@ check('UT-4', 'tap an atom: popover shows its hands accounting while hands are f
   assert.equal(await page.$eval('#inspector', (n) => n.textContent), 'C has 4 hands: 2 + ? = 4 (2 free)');
 });
 
+const TALL = { viewport: { width: 1200, height: 1000 } };   // tall enough for the table to start open
+const shot = async (page, name) => {
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, name) });
+};
+
+check('FR-A1', 'table: 118 tiles on a 18-column grid with both detached rows', async (browser) => {
+  const page = await openPage(browser, TALL);
+  assert.equal(await page.$$eval('.tile[data-sym]', (n) => n.length), 118);
+  assert.equal(await page.$$eval('.tile.playable', (n) => n.length), 9);
+  const pos = await page.$$eval('.tile[data-sym]', (nodes) => Object.fromEntries(nodes.map((n) => {
+    const r = n.getBoundingClientRect();
+    return [n.dataset.sym, [Math.round(r.x), Math.round(r.y)]];
+  })));
+  assert.equal(pos.He[0] > pos.H[0] + 600, true, 'He is far to the right of H');
+  assert.equal(pos.Li[1] > pos.H[1], true, 'Li is below H');
+  assert.equal(pos.La[1] > pos.Ra[1], true, 'lanthanides are below the main table');
+  assert.equal(pos.Ac[1] > pos.La[1], true, 'actinides are below lanthanides');
+  assert.deepEqual(page.problems, []);
+  await shot(page, 'm2-table.png');
+});
+
+check('FR-A2', 'tap tile opens info panel; labels in plain words; approx mass in parentheses', async (browser) => {
+  const page = await openPage(browser, TALL);
+  await page.click('.tile[data-sym="Fe"]');
+  const text = await page.$eval('#info', (n) => n.textContent);
+  assert.match(text, /Number of protons26/);
+  assert.match(text, /Weight55\.845/);
+  assert.match(text, /Transition metal/);
+  assert.match(text, /iron/);
+  assert.match(text, /Eisen/);
+  assert.match(text, /sắt/);
+  assert.equal(await page.$$eval('g.atom', (n) => n.length), 0, 'tapping a tile never adds an atom');
+  await page.click('.tile[data-sym="Hs"]');
+  assert.match(await page.$eval('#info', (n) => n.textContent), /\(277\)/);
+  await page.click('.tile[data-sym="La"]');
+  assert.match(await page.$eval('#info', (n) => n.textContent), /Group—/);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$eval('#info', (n) => n.hidden), true);
+});
+
+check('FR-A3/A4', 'playable tile: info has hands + fact + Add button; drag from tile creates atom at the drop point', async (browser) => {
+  const page = await openPage(browser, TALL);
+  await page.click('.tile[data-sym="O"]');
+  const text = await page.$eval('#info', (n) => n.textContent);
+  assert.match(text, /Usually 2 hands/);
+  assert.match(text, /We need oxygen to breathe/);
+  await page.click('#info .info-add');
+  assert.equal(await page.$$eval('g.atom', (n) => n.length), 1);
+  assert.equal(await page.$eval('#info', (n) => n.hidden), true);
+
+  const tile = await page.$eval('.tile[data-sym="C"]', (n) => { const r = n.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  const stage = await page.$eval('#stage', (n) => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+  const drop = { x: stage.x + stage.w * 0.8, y: stage.y + stage.h * 0.7 };
+  await dragTo(page, tile, drop);
+  const atoms = await atomCenters(page);
+  const c = atoms.find((a) => a.sym === 'C');
+  assert.ok(c, 'C was created');
+  assert.ok(Math.hypot(c.x - drop.x, c.y - drop.y) < 3, 'created where it was dropped');
+  assert.equal(await page.$eval('#info', (n) => n.hidden), true, 'a drag does not open the info panel');
+
+  // A non-playable tile cannot be dragged onto the canvas.
+  const fe = await page.$eval('.tile[data-sym="Fe"]', (n) => { const r = n.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  await dragTo(page, fe, { x: stage.x + 200, y: stage.y + 200 });
+  assert.equal((await atomCenters(page)).length, 2);
+
+  // Dropping outside the canvas creates nothing.
+  await dragTo(page, tile, { x: 20, y: 20 });
+  assert.equal((await atomCenters(page)).length, 2);
+  assert.deepEqual(page.problems, []);
+});
+
+check('UT-5', 'language EN -> DE -> VI changes all text, diacritics correct, choice persists after reload', async (browser) => {
+  const page = await openPage(browser, { ...TALL, context: { locale: 'en-US' } });
+  const hands = () => page.$eval('.hands-counter span', (n) => n.textContent);
+  const htmlLang = () => page.$eval('html', (n) => n.lang);
+  assert.equal(await hands(), 'Free hands');
+  assert.equal(await htmlLang(), 'en');
+
+  await page.click('.lang-btn[data-lang="de"]');
+  assert.equal(await hands(), 'Freie Hände');
+  assert.equal(await htmlLang(), 'de');
+  assert.equal(await page.$eval('.shelf-title', (n) => n.textContent), 'Atome');
+  assert.equal(await page.$eval('#table-toggle', (n) => n.textContent), 'Tabelle ausblenden');
+  assert.equal(await page.$eval('#canvas-hint', (n) => n.textContent), 'Tippe auf ein Atom im Regal, um es hier hinzulegen');
+
+  await page.click('.lang-btn[data-lang="vi"]');
+  assert.equal(await hands(), 'Số tay còn trống');
+  assert.equal(await htmlLang(), 'vi');
+  assert.equal(await page.$eval('#formula', (n) => n.textContent), 'Đặt nguyên tử lên bàn rồi cho chúng nắm tay nhau');
+  await page.click('.tile[data-sym="Ca"]');
+  const info = await page.$eval('#info', (n) => n.textContent);
+  assert.match(info, /Số proton20/);
+  assert.match(info, /Thường có 2 tay/);
+  assert.match(info, /Canxi giúp xây dựng xương/);
+  assert.equal(await page.$eval('.lang-btn[data-lang="vi"]', (n) => n.getAttribute('aria-pressed')), 'true');
+  await shot(page, 'm2-vi.png');
+
+  // The inspector and aria labels follow the language too.
+  await page.click('#info .info-add');
+  const atom = (await atomCenters(page))[0];
+  await page.mouse.click(atom.x, atom.y);
+  assert.equal(await page.$eval('#inspector', (n) => n.textContent), 'Ca có 2 tay: ? = 2 (còn 2 tay trống)');
+
+  await page.reload();
+  assert.equal(await hands(), 'Số tay còn trống', 'language persists after reload');
+  assert.equal(await htmlLang(), 'vi');
+  assert.deepEqual(page.problems, []);
+});
+
+check('FR-L1', 'default language follows navigator.language (de) and falls back to English', async (browser) => {
+  const de = await openPage(browser, { ...TALL, context: { locale: 'de-DE' } });
+  assert.equal(await de.$eval('.hands-counter span', (n) => n.textContent), 'Freie Hände');
+  const fr = await openPage(browser, { ...TALL, context: { locale: 'fr-FR' } });
+  assert.equal(await fr.$eval('.hands-counter span', (n) => n.textContent), 'Free hands');
+});
+
 (async () => {
   const only = process.argv.slice(2);
   const browser = await launch();
