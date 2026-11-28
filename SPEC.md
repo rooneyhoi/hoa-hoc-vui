@@ -1,6 +1,6 @@
 # Chemie Funny: Specification (Spec-Driven Development)
 
-Version: 0.3 (draft for implementation; see "Changelog" at the end)
+Version: 0.4 (implemented M0-M5; see "Changelog" at the end)
 Owner: Binh
 Primary user: an 11-year-old child (lives in Hamburg, speaks Vietnamese, German, English)
 Secondary user: the parent sitting next to the child
@@ -162,7 +162,7 @@ Priority: **P0** = must ship in v1, **P1** = should ship, **P2** = nice to have.
 - **FR-B1 (P0)** Atoms are circles with the symbol inside, and small "hand" nubs around the edge (count = valence, evenly spaced). Free hands pulse gently. Used hands are filled.
 - **FR-B2 (P0)** **Auto-bond:** when an atom is dragged so that its edge is within the snap radius (~24 px) of another atom, and both have ≥ 1 free hand and are not already bonded, create an order-1 bond with a short snap animation. If several candidates exist, pick the nearest.
 - **FR-B3 (P0)** **Tap a bond to cycle its order:** 1 → 2 → 3 → removed, skipping orders not possible due to free hands (if the next order is impossible, the next step is "removed"). Bonds are drawn as 1, 2 or 3 parallel lines. Each bond has an **order badge** (small circle at the midpoint showing 1, 2 or 3). The badge and the bond line share one hit area of at least 44 × 44 px, because the visible gap between two atoms is only about 30 px. The cycle rule lives in `logic.js` as `nextBondOrder` and is unit-tested.
-- **FR-B4 (P1)** **Breaking by dragging:** dragging an atom moves only that atom; bonded neighbors follow via springs when physics is on (FR-B11). If the distance to a bonded partner exceeds the break distance (~3× rest length), that bond breaks. Without physics (fallback), dragging an atom moves its whole group rigidly and bonds are removed only through FR-B3. Breaking is always possible through FR-B3, which is why this is P1 and may be dropped if it fights with physics.
+- **FR-B4 (P1)** **Breaking by dragging** *(not implemented in v1, see changelog v0.4; bonds are removed with FR-B3)*: dragging an atom moves only that atom; bonded neighbors follow via springs when physics is on (FR-B11). If the distance to a bonded partner exceeds the break distance (~3× rest length), that bond breaks. Without physics (fallback), dragging an atom moves its whole group rigidly and bonds are removed only through FR-B3. Breaking is always possible through FR-B3, which is why this is P1 and may be dropped if it fights with physics.
 - **FR-B5 (P0)** **Free hands counter** (large, always visible): "Free hands: n", n = sum over all atoms. Plus per-group status (see FR-B8).
 - **FR-B6 (P0)** **Formula bar under the canvas:** live formula per R6/R7, big type with proper subscripts. Muted style while any group is open, full-strength once all groups are closed.
 - **FR-B7 (P0)** **Atom inspector:** tap an atom shows a small popover with its hands accounting, for example for C in CaCO₃: `C has 4 hands: 2 + 1 + 1 = 4`, and with a free hand: `O has 2 hands: 1 + ? = 2 (1 free)`. This is the direct answer to "why 2? why 3?".
@@ -208,11 +208,14 @@ The project root is the repository root (`hoa-hoc-vui/`); the tree below is rela
   js/logic.js       // PURE chemistry logic, no DOM (UMD)
   js/physics.js     // optional light physics, no DOM (UMD)
   js/ui-table.js    // periodic table + info panel
-  js/ui-canvas.js   // SVG canvas, drag, bonds, inspector, formula bar
+  js/ui-canvas.js   // SVG canvas, drag, bonds, inspector, group messages, formula bar, undo, trash, keyboard
+  js/ui-collection.js  // Collection strip (added in v0.4)
   js/app.js         // wiring, language, localStorage
   tests/logic.test.js  // run all tests with: node --test
-  tests/data.test.js   // AT-1, AT-13 data checks
+  tests/data.test.js   // AT-1 data checks
   tests/i18n.test.js   // AT-19: every key present in en/de/vi
+  tests/physics.test.js, tests/contrast.test.js
+  tests/ui/run-ui-checks.js  // browser checks (Playwright, dev-only, not part of node --test)
   README.md
 ```
 
@@ -321,6 +324,17 @@ Stop after each milestone and summarize what works and what is still open. Updat
 - Never present something as verified if it was not run.
 
 ## Changelog
+
+### v0.4 (implementation notes, M0-M5 built)
+- **FR-B4 (break by dragging) not implemented.** With springs the molecule follows the dragged atom, so a break would only happen on accidental flicks. Bonds are removed with FR-B3 (cycle to "removed"), as v0.2 allowed.
+- **Bonds are created on release** of the drag (dashed preview while a legal partner is in range), not when the range is entered. The nearest legal partner wins.
+- **Rest length 100 px** instead of about 90, so the order badge stays clear of the hand nubs. Atom radius 26 px.
+- **Physics** (FR-B11) is overdamped position-based relaxation with no velocities (stable by construction). The dragged atom pushes nobody; this is what makes snapping reliable and rings such as CaCO₃ buildable. Under `prefers-reduced-motion` the relaxation runs to completion immediately instead of animating.
+- **Group messages (FR-B8):** a lone atom counts as an open group ("n hands still free"). "Separate pieces" appears when two or more closed groups with different formulas exist, even if one of them is unknown to the library. The closed-unknown sentence carries the check icon itself.
+- **Added `libraryMatches`, `symbolsOfFormula`** to `logic.js` (AT-22, AT-23) and `snapCandidate(..., exclude)`. Added `js/ui-collection.js`.
+- **Tooling:** a Playwright suite (`tests/ui/run-ui-checks.js`) is kept in the repo as a dev-only script; it needs `playwright-core` installed outside the repo. Contrast of atom labels and CSS tokens is a unit test (`tests/contrast.test.js`); two low-contrast greys found by it were darkened.
+- **C≡O correction** (v0.3) stays: O has only 2 hands, so order 3 between C and O is rejected.
+- **Not run:** UT-6 on a real iPad Safari (only a Chromium touch emulation), UT-9 (child test), browsers other than Edge. See README.
 
 ### v0.3
 - **Added FR-B13 (P1):** gentle "O holds O" hint for closed, unknown groups with an O–O bond (answers the CO₃ question partially). New API `hasBond`, new AT-21, added to M4.

@@ -446,7 +446,7 @@ check('FR-A5/A6', 'hands-per-column row and column highlight', async (browser) =
   await shot(page, 'm4-hands.png');
 });
 
-check('FR-B14', 'keyboard fallback: Tab to atoms, Enter selects, B bonds and cycles, Delete removes', async (browser) => {
+check('NFR-keys', 'keyboard fallback (SPEC section 10, P1): Tab to atoms, Enter selects, B bonds and cycles, Delete removes', async (browser) => {
   const page = await openPage(browser, BIG);
   await addAtoms(page, ['C', 'O']);
   assert.equal(await page.$$eval('g.atom[tabindex="0"]', (n) => n.length), 2);
@@ -479,6 +479,74 @@ check('FR-L3', 'footer sentence is translated', async (browser) => {
   assert.equal(await page.$eval('.footer', (n) => n.textContent), 'This model is simplified. Higher grades will add more.');
   await page.click('.lang-btn[data-lang="vi"]');
   assert.equal(await page.$eval('.footer', (n) => n.textContent), 'Mô hình này đã được đơn giản hóa. Các lớp trên sẽ học thêm.');
+});
+
+check('UT-6e', 'touch (EMULATED in Chromium, not iPad Safari): tap shelf, drag to snap, tap badge, no scroll or zoom', async (browser) => {
+  const page = await openPage(browser, { context: { viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } });
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+  const touchDrag = async (from, to) => {
+    await touch('touchStart', from.x, from.y);
+    for (let i = 1; i <= 10; i++) await touch('touchMove', from.x + ((to.x - from.x) * i) / 10, from.y + ((to.y - from.y) * i) / 10);
+    await touch('touchEnd');
+    await page.waitForTimeout(700);
+  };
+  await page.touchscreen.tap(...Object.values(await page.$eval('.shelf-atom[data-sym="C"]', (n) => { const r = n.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })));
+  await page.touchscreen.tap(...Object.values(await page.$eval('.shelf-atom[data-sym="O"]', (n) => { const r = n.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })));
+  assert.equal((await atomCenters(page)).length, 2);
+  const c = await atomById(page, 1), o = await atomById(page, 2);
+  await touchDrag(o, { x: c.x + 70, y: c.y });
+  assert.equal(await badgeCount(page), 1, 'touch drag snapped and bonded');
+  const b = await page.$eval('.badge', (n) => { const r = n.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  await page.touchscreen.tap(b.x, b.y);
+  assert.equal(await badgeText(page, '1-2'), '2', 'tap on the badge cycled the order');
+  assert.equal(await page.$eval('#canvas', (n) => getComputedStyle(n).touchAction), 'none');
+  assert.deepEqual(await page.evaluate(() => [window.scrollY, window.visualViewport.scale]), [0, 1], 'page neither scrolled nor zoomed');
+  assert.deepEqual(page.problems, []);
+});
+
+check('NFR-touch', 'all interactive targets are at least 44 x 44 px', async (browser) => {
+  const page = await openPage(browser, TALL);
+  await page.click('.tile[data-sym="O"]');          // opens the info panel so its controls exist
+  await addAtoms(page, ['H', 'O']);
+  await dragNear(page, 2, 1, 70, 0);
+  const small = await page.$$eval(
+    '.shelf-atom, .lang-btn, .table-toggle, .ctl-btn, .tile[data-sym], .slot, .info-add, .info-close, .badge-hit',
+    (nodes) => nodes.map((n) => { const r = n.getBoundingClientRect(); return { cls: n.getAttribute('class'), w: r.width, h: r.height }; })
+      .filter((x) => x.w < 43.5 || x.h < 43.5)
+  );
+  assert.deepEqual(small, [], 'targets below 44 px');
+});
+
+check('NFR-perf', 'first paint < 1 s; canvas >= 50 fps while dragging with 30 atoms (headless Chromium, informational)', async (browser) => {
+  const page = await openPage(browser, { viewport: { width: 1180, height: 820 } });
+  // Headless Chromium may not report first-contentful-paint; the app renders synchronously at
+  // DOMContentLoaded, so that is used as the fallback measure.
+  const timing = await page.evaluate(() => {
+    const fcp = performance.getEntriesByType('paint').find((e) => e.name === 'first-contentful-paint');
+    const nav = performance.getEntriesByType('navigation')[0];
+    return { fcp: fcp ? fcp.startTime : null, dcl: nav.domContentLoadedEventEnd };
+  });
+  console.log(`      first contentful paint: ${timing.fcp === null ? 'not reported' : Math.round(timing.fcp) + ' ms'}; DOMContentLoaded: ${Math.round(timing.dcl)} ms`);
+  assert.ok((timing.fcp === null ? timing.dcl : timing.fcp) < 1000, 'first paint over 1 s');
+  const syms = ['H', 'O', 'C', 'N', 'Na', 'Cl'];
+  for (let i = 0; i < 30; i++) await page.click(`.shelf-atom[data-sym="${syms[i % syms.length]}"]`);
+  assert.equal((await atomCenters(page)).length, 30);
+  await page.evaluate(() => { window.__frames = 0; (function loop() { window.__frames++; requestAnimationFrame(loop); })(); });
+  const a = (await atomCenters(page))[0];
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  const t0 = Date.now();
+  let i = 0;
+  while (Date.now() - t0 < 2000) {
+    i++;
+    await page.mouse.move(a.x + 120 * Math.cos(i / 6), a.y + 120 * Math.sin(i / 6));
+  }
+  const frames = await page.evaluate(() => window.__frames);
+  await page.mouse.up();
+  const fps = frames / ((Date.now() - t0) / 1000);
+  console.log(`      frames per second during drag with 30 atoms: ${fps.toFixed(0)}`);
+  assert.ok(fps >= 50, `${fps.toFixed(1)} fps`);
 });
 
 const TALL = { viewport: { width: 1200, height: 1000 } };   // tall enough for the table to start open

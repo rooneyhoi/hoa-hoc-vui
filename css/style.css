@@ -3,6 +3,7 @@
   --panel: #ffffff;
   --ink: #1f2933;
   --ink-soft: #52606d;
+  --muted: #627080;        /* muted formula and locked slots: >= 4.5:1 on panel and background */
   --line: #d5dde6;
   --accent: #2563eb;
   --ok: #15803d;
@@ -17,6 +18,9 @@
 [hidden] { display: none !important; }
 
 html, body { height: 100%; }
+
+/* No double-tap zoom on buttons and controls (iPad); the canvas has its own touch-action: none. */
+button { touch-action: manipulation; }
 
 body {
   margin: 0;
@@ -174,7 +178,7 @@ body {
   text-align: center;
 }
 
-.formula.muted { color: #8794a3; font-weight: 500; }
+.formula.muted { color: var(--muted); font-weight: 500; }
 .formula.muted:empty { font-size: 1rem; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -507,7 +511,7 @@ body {
 .slot.active { border-color: var(--accent); }
 .slot-main { font-size: 1.15rem; font-weight: 700; line-height: 1.5; }
 .slot-name { font-size: 0.68rem; line-height: 1.2; text-align: center; color: var(--ink-soft); }
-.slot.locked .slot-main { color: #9aa5b1; }
+.slot.locked .slot-main { color: var(--muted); }
 .slot.found { border-color: #86efac; background: #f0fdf4; }
 .slot.found .slot-main { color: var(--ok); }
 .collection-hint { margin: 4px 0 0; font-size: 0.9rem; color: var(--ink-soft); }
